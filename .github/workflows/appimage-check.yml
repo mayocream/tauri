@@ -3,27 +3,14 @@ name: AppImage AppRun check
 on: push
 
 jobs:
-  appimage:
-    name: ${{ matrix.name }}
+  cef-appimage:
+    name: rebase/v3-2026-12-03, CEF example
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: tauri-apps/tauri v3
-            repository: tauri-apps/tauri
-            ref: v3
-          - name: tauri-apps/tauri dev
-            repository: tauri-apps/tauri
-            ref: dev
-          - name: tauri-apps/tauri#16719
-            repository: mayocream/tauri
-            ref: fix/appimage-apprun-mode-dev
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: ${{ matrix.repository }}
-          ref: ${{ matrix.ref }}
+          repository: mayocream/tauri
+          ref: rebase/v3-2026-12-03
 
       - name: Commit under test
         run: git log -1 --format='%H %cd %s'
@@ -31,16 +18,16 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf file
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
 
       - name: Install the tauri CLI from this checkout
         run: cargo install --path crates/tauri-cli --locked --debug
 
-      - name: Build the file-associations example's AppImage
-        working-directory: examples/file-associations/src-tauri
+      - name: Build the CEF example's AppImage
+        working-directory: examples/cef/src-tauri
         run: cargo tauri build --debug --bundles appimage --verbose
 
-      - name: appimagetool version and AppRun modes
+      - name: appimagetool version and AppRun mode
         if: always()
         run: |
           shopt -s nullglob
@@ -57,5 +44,6 @@ jobs:
             mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
             "$GITHUB_WORKSPACE/$f" --appimage-extract > /dev/null
             stat -c '%a %n' squashfs-root/AppRun*
+            ls squashfs-root/usr/bin | head -20
             cd "$GITHUB_WORKSPACE"
           done
