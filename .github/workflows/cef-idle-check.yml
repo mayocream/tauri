@@ -1,0 +1,101 @@
+name: CEF idle CPU check
+
+on: push
+
+jobs:
+  test-clippy:
+    name: test and clippy, fix/cef-linux-idle-spin-v3
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mayocream/tauri
+          ref: fix/cef-linux-idle-spin-v3
+
+      - name: Commit under test
+        run: git log -1 --format='%H %cd %s'
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libgtk-4-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+
+      - name: Export CEF
+        run: |
+          version=$(sed -nE 's/^cef = .*version = "=?([^"]+)".*/\1/p' crates/tauri-runtime-cef/Cargo.toml)
+          cargo install export-cef-dir --version "=$version"
+          export-cef-dir "$HOME/.local/share/cef"
+          echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
+
+      - name: Unit test
+        run: cargo test -p tauri-runtime-cef --lib -- external_message_pump
+
+      - name: Clippy
+        run: cargo clippy -p tauri-runtime-cef --all-targets --all-features -- -D warnings
+
+  idle:
+    name: idle CPU, ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tauri-apps/tauri v3
+            repository: tauri-apps/tauri
+            ref: v3
+          - name: fix/cef-linux-idle-spin-v3
+            repository: mayocream/tauri
+            ref: fix/cef-linux-idle-spin-v3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+
+      - name: Commit under test
+        run: git log -1 --format='%H %cd %s'
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libgtk-4-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev xvfb
+
+      - name: Export CEF
+        run: |
+          version=$(sed -nE 's/^cef = .*version = "=?([^"]+)".*/\1/p' crates/tauri-runtime-cef/Cargo.toml)
+          cargo install export-cef-dir --version "=$version"
+          export-cef-dir "$HOME/.local/share/cef"
+          echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
+
+      - name: Build the CEF example
+        run: cargo build -p cef-example
+
+      # Cargo 1.100's build-dir layout keeps cef-dll-sys 156.6.0 from copying CEF beside the binary (tauri-apps/cef-rs#522).
+      - name: Put CEF beside the binary
+        run: cp -r "$CEF_PATH"/. target/debug/
+
+      # Ubuntu 24.04 keeps unprivileged user namespaces from Chromium's sandbox.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Measure the idle main thread
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 3
+          DISPLAY=:99 target/debug/cef-example > app.log 2>&1 &
+          pid=$!
+          sleep 30
+          if ! kill -0 "$pid"; then echo "the app exited"; cat app.log; exit 1; fi
+          hz=$(getconf CLK_TCK)
+          main() { awk '{print $14 + $15}' "/proc/$pid/task/$pid/stat"; }
+          all() { awk '{print $14 + $15}' "/proc/$pid/stat"; }
+          for round in 1 2 3; do
+            m0=$(main); a0=$(all); sleep 10; m1=$(main); a1=$(all)
+            awk -v m="$((m1 - m0))" -v a="$((a1 - a0))" -v hz="$hz" -v r="$round" \
+              'BEGIN { printf "round %d: main thread %.1f%%, browser process %.1f%% of one core over 10 s\n", r, 100 * m / (10 * hz), 100 * a / (10 * hz) }'
+          done
+          top -H -b -n 1 -p "$pid" | head -15
+          kill "$pid"
+          echo "--- app log (tail)"
+          tail -40 app.log
