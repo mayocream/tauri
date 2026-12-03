@@ -1,0 +1,61 @@
+name: AppImage AppRun check
+
+on: push
+
+jobs:
+  appimage:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tauri-apps/tauri v3
+            repository: tauri-apps/tauri
+            ref: v3
+          - name: tauri-apps/tauri dev
+            repository: tauri-apps/tauri
+            ref: dev
+          - name: tauri-apps/tauri#16719
+            repository: mayocream/tauri
+            ref: fix/appimage-apprun-mode-dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+
+      - name: Commit under test
+        run: git log -1 --format='%H %cd %s'
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf file
+
+      - name: Install the tauri CLI from this checkout
+        run: cargo install --path crates/tauri-cli --locked --debug
+
+      - name: Build the file-associations example's AppImage
+        working-directory: examples/file-associations/src-tauri
+        run: cargo tauri build --debug --bundles appimage --verbose
+
+      - name: appimagetool version and AppRun modes
+        if: always()
+        run: |
+          shopt -s nullglob
+          plugin=$(find ~/.cache/tauri -name 'linuxdeploy-plugin-appimage*.AppImage' | head -1)
+          if [ -n "$plugin" ]; then
+            mkdir -p "$RUNNER_TEMP/plugin" && cd "$RUNNER_TEMP/plugin"
+            "$plugin" --appimage-extract > /dev/null
+            find squashfs-root -name appimagetool -type f -exec {} --version \; || true
+            cd "$GITHUB_WORKSPACE"
+          fi
+          ls -la target/debug/bundle/appimage || true
+          for d in target/debug/bundle/appimage/*.AppDir; do stat -c '%a %n' "$d"/AppRun*; done
+          for f in target/debug/bundle/appimage/*.AppImage; do
+            mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+            "$GITHUB_WORKSPACE/$f" --appimage-extract > /dev/null
+            stat -c '%a %n' squashfs-root/AppRun*
+            cd "$GITHUB_WORKSPACE"
+          done
