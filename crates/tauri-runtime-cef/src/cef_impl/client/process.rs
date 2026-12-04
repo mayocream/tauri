@@ -48,7 +48,7 @@ wrap_browser_process_handler! {
     fn on_already_running_app_relaunch(
       &self,
       command_line: Option<&mut CommandLine>,
-      _current_directory: Option<&CefString>,
+      current_directory: Option<&CefString>,
     ) -> std::os::raw::c_int {
       let Some(command_line) = command_line else {
         return 0;
@@ -66,7 +66,10 @@ wrap_browser_process_handler! {
         }
       }
       if let Some(handler) = &self.context.relaunch_handler {
-        handler();
+        let directory = current_directory
+          .map(|directory| std::path::PathBuf::from(directory.to_string()))
+          .unwrap_or_default();
+        handler(args, directory);
       }
       1
     }
