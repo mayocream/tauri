@@ -2684,7 +2684,7 @@
           ]
         },
         "rank": {
-          "description": "The ranking of this app among apps that declare themselves as editors or viewers of the given file type.  Maps to `LSHandlerRank` on macOS.",
+          "description": "The ranking of this app among apps that declare themselves as editors or viewers of the given file type.  Maps to `LSHandlerRank` on macOS.\n\nOn Windows, `Alternate` only adds the app to the type's Open With list, leaving the type's default app alone; every other rank makes the app the type's default.",
           "default": "Default",
           "allOf": [
             {

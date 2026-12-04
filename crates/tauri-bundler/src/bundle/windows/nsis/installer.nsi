@@ -422,10 +422,18 @@ Section Install
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
 
-  ; Create file associations
+  ; Create file associations. An alternate handler only joins the type's Open With list
+  ; and leaves its default app alone.
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
+      {{#if (eq association.rank "Alternate") ~}}
+       WriteRegStr SHCTX "Software\Classes\${PRODUCTNAME}.{{ext}}" "" "{{association-description association.description ext}}"
+       WriteRegStr SHCTX "Software\Classes\${PRODUCTNAME}.{{ext}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+       WriteRegStr SHCTX "Software\Classes\${PRODUCTNAME}.{{ext}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+       WriteRegStr SHCTX "Software\Classes\.{{ext}}\OpenWithProgids" "${PRODUCTNAME}.{{ext}}" ""
+      {{else ~}}
        !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+      {{/if}}
     {{/each}}
   {{/each}}
 
@@ -577,7 +585,12 @@ Section Uninstall
   ; Delete app associations
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
+      {{#if (eq association.rank "Alternate") ~}}
+      DeleteRegValue SHCTX "Software\Classes\.{{ext}}\OpenWithProgids" "${PRODUCTNAME}.{{ext}}"
+      DeleteRegKey SHCTX "Software\Classes\${PRODUCTNAME}.{{ext}}"
+      {{else ~}}
       !insertmacro APP_UNASSOCIATE "{{ext}}" "{{or association.name ext}}"
+      {{/if}}
     {{/each}}
   {{/each}}
 

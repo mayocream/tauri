@@ -157,11 +157,25 @@
                 <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes"/>
                 {{#each file_associations as |association| ~}}
                 {{#each association.ext as |ext| ~}}
+                {{!-- An alternate handler only joins the type's Open With list and leaves its default app alone. --}}
+                {{#if (eq association.rank "Alternate") ~}}
+                <RegistryKey Root="HKCR" Key="{{../../product_name}}.{{ext}}">
+                    <RegistryValue Type="string" Value="{{association.description}}" />
+                    <RegistryKey Key="DefaultIcon">
+                        <RegistryValue Type="string" Value="&quot;[!Path]&quot;,0" />
+                    </RegistryKey>
+                    <RegistryKey Key="shell\open\command">
+                        <RegistryValue Type="string" Value="&quot;[!Path]&quot; &quot;%1&quot;" />
+                    </RegistryKey>
+                </RegistryKey>
+                <RegistryValue Root="HKCR" Key=".{{ext}}\OpenWithProgids" Name="{{../../product_name}}.{{ext}}" Type="string" Value="" />
+                {{else ~}}
                 <ProgId Id="{{../../product_name}}.{{ext}}" Advertise="yes" Description="{{association.description}}">
                     <Extension Id="{{ext}}" Advertise="yes">
                         <Verb Id="open" Command="Open with {{../../product_name}}" Argument="&quot;%1&quot;" />
                     </Extension>
                 </ProgId>
+                {{/if~}}
                 {{/each~}}
                 {{/each~}}
             </Component>
