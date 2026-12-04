@@ -499,7 +499,7 @@ pub struct Cef {
   downgrade: DowngradePolicy,
   settings_callback: Option<Box<SettingsCallback>>,
   window_event_handler: Option<Arc<NativeWindowEventHandler>>,
-  relaunch_handler: Option<Arc<dyn Fn() + Send + Sync>>,
+  relaunch_handler: Option<Arc<dyn Fn(Vec<String>, PathBuf) + Send + Sync>>,
 }
 
 impl fmt::Debug for Cef {
@@ -564,12 +564,16 @@ impl Cef {
   }
 
   /// Called on the main thread when the application is launched again with the same root
-  /// cache path, which Chromium's process singleton ends. A deep link launch arrives as
-  /// [`RunEvent::Opened`] instead.
+  /// cache path, which Chromium's process singleton ends, with that launch's positional
+  /// arguments and its working directory, as `tauri-plugin-single-instance` hands over
+  /// another instance's. A deep link launch arrives as [`RunEvent::Opened`] instead.
+  ///
+  /// Where [`Cef::allow_chromium_command_line_args`] is off, as in a shipped application,
+  /// only the arguments that name an existing file reach it.
   #[must_use]
   pub fn on_relaunch<F>(mut self, handler: F) -> Self
   where
-    F: Fn() + Send + Sync + 'static,
+    F: Fn(Vec<String>, PathBuf) + Send + Sync + 'static,
   {
     self.relaunch_handler = Some(Arc::new(handler));
     self
@@ -1267,7 +1271,7 @@ pub(crate) struct RuntimeContext<T: UserEvent> {
   /// the per-webview `WebviewAttributes::devtools`, which can only narrow it further.
   pub(crate) devtools_allowed: bool,
   window_event_handler: Option<Arc<NativeWindowEventHandler>>,
-  pub(crate) relaunch_handler: Option<Arc<dyn Fn() + Send + Sync>>,
+  pub(crate) relaunch_handler: Option<Arc<dyn Fn(Vec<String>, PathBuf) + Send + Sync>>,
 }
 
 /// Scoped access to the current winit callback state.
@@ -2564,14 +2568,16 @@ impl<T: UserEvent> ApplicationHandler for WinitCefApp<T> {
   }
 }
 
-/// Picks the deep link URLs out of a process command line.
+/// Picks the arguments a second launch relays to the running instance out of a process
+/// command line: deep link URLs, and the files it was asked to open.
 ///
-/// An argument qualifies when it parses as a URL whose scheme is one of `schemes`,
+/// A deep link qualifies when it parses as a URL whose scheme is one of `schemes`,
 /// matched the same exact way `BrowserProcessHandler::on_already_running_app_relaunch`
-/// matches it on the receiving end. Everything else is dropped: the point of
+/// matches it on the receiving end; a file when it names one that exists and can't read
+/// as a switch. Everything else is dropped: the point of
 /// [`Cef::allow_chromium_command_line_args`] being off is that no other argument
 /// survives onto Chromium's command line.
-fn deep_link_arguments<I>(args: I, schemes: &[String]) -> Vec<String>
+fn relaunch_arguments<I>(args: I, schemes: &[String]) -> Vec<String>
 where
   I: IntoIterator<Item = String>,
 {
@@ -2579,6 +2585,7 @@ where
     .into_iter()
     .filter(|arg| {
       url::Url::parse(arg).is_ok_and(|url| schemes.iter().any(|scheme| scheme == url.scheme()))
+        || (!arg.starts_with('-') && std::path::Path::new(arg).is_file())
     })
     .collect()
 }
@@ -2612,9 +2619,9 @@ wrap_with_args! {
     context: RuntimeContext<T>,
     context_initialized: Arc<AtomicBool>,
     deep_link_schemes: Vec<String>,
-    // Whether the deep link URL this process was launched with has to be put back
-    // onto Chromium's command line. See `on_before_command_line_processing`.
-    restore_deep_link_arguments: bool,
+    // Whether the deep link URL and the files this process was launched with have to be
+    // put back onto Chromium's command line. See `on_before_command_line_processing`.
+    restore_relaunch_arguments: bool,
     // Switches applied whatever process type `on_before_command_line_processing` reports.
     //
     // Deliberately tiny: `cef_app_t::on_before_command_line_processing` warns that
@@ -2675,12 +2682,16 @@ wrap_with_args! {
         // A second launch of an already-running application is a browser process too,
         // so `Settings::command_line_args_disabled` clears its command line before
         // Chromium's process singleton relays it to the first instance, losing the
-        // `myapp://...` URL. Putting it back here happens after CEF's clear and before
-        // the singleton. Only deep links are restored; every other argument stays
-        // dropped, which is the point of the lockdown.
-        if self.restore_deep_link_arguments {
-          for deep_link in deep_link_arguments(std::env::args().skip(1), &self.deep_link_schemes) {
-            command_line.append_argument(Some(&CefString::from(deep_link.as_str())));
+        // `myapp://...` URL and the files it was asked to open. Putting them back here
+        // happens after CEF's clear and before the singleton. Only deep links and files
+        // are restored; every other argument stays dropped, which is the point of the
+        // lockdown. An argument that isn't Unicode can't be a `CefString`.
+        if self.restore_relaunch_arguments {
+          let args = std::env::args_os()
+            .skip(1)
+            .filter_map(|arg| arg.into_string().ok());
+          for arg in relaunch_arguments(args, &self.deep_link_schemes) {
+            command_line.append_argument(Some(&CefString::from(arg.as_str())));
           }
         }
 
@@ -3444,7 +3455,7 @@ impl<T: UserEvent> CefRuntime<T> {
       context: context.clone(),
       context_initialized: context_initialized.clone(),
       deep_link_schemes,
-      restore_deep_link_arguments: command_line_args_disabled,
+      restore_relaunch_arguments: command_line_args_disabled,
       internal_command_line_args,
       browser_command_line_args,
       api_version,
@@ -4031,15 +4042,15 @@ mod child_process_api_version_tests {
 }
 
 #[cfg(test)]
-mod deep_link_argument_tests {
-  use super::deep_link_arguments;
+mod relaunch_argument_tests {
+  use super::relaunch_arguments;
 
   fn schemes() -> Vec<String> {
     vec!["myapp".to_string(), "my-other-app".to_string()]
   }
 
   fn filter(args: &[&str]) -> Vec<String> {
-    deep_link_arguments(args.iter().map(|arg| (*arg).to_string()), &schemes())
+    relaunch_arguments(args.iter().map(|arg| (*arg).to_string()), &schemes())
   }
 
   #[test]
@@ -4054,14 +4065,21 @@ mod deep_link_argument_tests {
   }
 
   #[test]
-  fn drops_everything_that_is_not_a_configured_deep_link() {
+  fn keeps_files_that_exist() {
+    let file = env!("CARGO_MANIFEST_PATH");
+    assert_eq!(filter(&[file]), vec![file.to_string()]);
+  }
+
+  #[test]
+  fn drops_everything_that_is_not_a_configured_deep_link_or_a_file() {
     // The lockdown exists so that none of these reach Chromium's command line, and a
     // URL with an unconfigured scheme is not this application's deep link either.
     assert!(
       filter(&[
         "--remote-debugging-port=9222",
         "--disable-web-security",
-        "/home/user/document.txt",
+        "/home/user/no-such-document.txt",
+        env!("CARGO_MANIFEST_DIR"),
         "not a url",
         "",
         "https://example.com",
@@ -4072,8 +4090,8 @@ mod deep_link_argument_tests {
   }
 
   #[test]
-  fn an_empty_scheme_list_keeps_nothing() {
-    assert!(deep_link_arguments(["myapp://open".to_string()], &[]).is_empty());
+  fn an_empty_scheme_list_keeps_no_deep_link() {
+    assert!(relaunch_arguments(["myapp://open".to_string()], &[]).is_empty());
   }
 
   #[test]
