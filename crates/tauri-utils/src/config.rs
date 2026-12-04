@@ -1476,6 +1476,8 @@ pub struct FileAssociation {
   #[serde(alias = "mime-type")]
   pub mime_type: Option<String>,
   /// The ranking of this app among apps that declare themselves as editors or viewers of the given file type.  Maps to `LSHandlerRank` on macOS.
+  ///
+  /// On Windows, `Alternate` only adds the app to the type's Open With list, leaving the type's default app alone; every other rank makes the app the type's default.
   #[serde(default)]
   pub rank: HandlerRank,
   /// The exported type definition. Maps to a `UTExportedTypeDeclarations` entry on macOS.
