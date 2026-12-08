@@ -4,14 +4,17 @@
 
 //! Context menu policy for the webview.
 //!
-//! The runtime creates Chrome style browsers, so the model handed to
+//! The runtime creates windowed browsers in Chrome style, so the model handed to
 //! `on_before_context_menu` is Chrome's own page context menu — the same one a
 //! browser tab shows, with back/forward/reload, save as, print, translate, view
 //! page source, "Search the web for…", open link in a new tab/window/incognito
-//! window and Inspect. Alloy style would have handed us a small menu addressed
-//! by the `MENU_ID_*` constants; a Chrome style model carries IDC command ids
-//! instead, so those constants are useless here and entries have to be matched
-//! by IDC id.
+//! window and Inspect. A Chrome style model carries IDC command ids, so its
+//! entries have to be matched by IDC id.
+//!
+//! A windowless (off-screen) browser is always Alloy style, which hands over
+//! CEF's own small menu instead, addressed by the `MENU_ID_*` constants: back,
+//! forward, print and view source on the page, copy on a selection, and the
+//! editing entries in a text field.
 //!
 //! This file filters that model down to the entries that mean something inside
 //! an application window. Removing by command id is exact, is a no-op when the
@@ -81,6 +84,17 @@ const BROWSER_ONLY_COMMANDS: &[&CStr] = &[
   resources::IDC_CONTENT_CONTEXT_SHARING_SUBMENU,
   resources::IDC_CONTENT_CONTEXT_GENERATE_QR_CODE,
   resources::IDC_ROUTE_MEDIA,
+];
+
+/// The entries of an Alloy style model that don't belong in an application
+/// window. CEF's page menu (`CefMenuManager::CreateDefaultModel`) is these and a
+/// separator, so a right-click on the page then shows no menu at all; copy and
+/// the editing entries stay.
+const ALLOY_BROWSER_ONLY: &[MenuId] = &[
+  MenuId::BACK,
+  MenuId::FORWARD,
+  MenuId::PRINT,
+  MenuId::VIEW_SOURCE,
 ];
 
 /// Entries that open DevTools. Kept when the webview enables devtools, removed
@@ -178,7 +192,7 @@ wrap_context_menu_handler! {
   impl ContextMenuHandler {
     fn on_before_context_menu(
       &self,
-      _browser: Option<&mut Browser>,
+      browser: Option<&mut Browser>,
       _frame: Option<&mut Frame>,
       _params: Option<&mut ContextMenuParams>,
       model: Option<&mut MenuModel>,
@@ -186,6 +200,17 @@ wrap_context_menu_handler! {
       let Some(model) = model else {
         return;
       };
+
+      // `MENU_ID_*` aren't IDC ids, so they're only removed from an Alloy style
+      // model, the one that carries them.
+      if browser
+        .and_then(|browser| browser.host())
+        .is_some_and(|host| host.runtime_style() == RuntimeStyle::ALLOY)
+      {
+        for id in ALLOY_BROWSER_ONLY {
+          model.remove(id.get_raw());
+        }
+      }
 
       // Removing a command this menu does not carry is a no-op, so the whole
       // policy can be applied to every menu without first asking `params` which
