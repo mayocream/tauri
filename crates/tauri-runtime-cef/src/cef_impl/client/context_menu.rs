@@ -25,7 +25,7 @@ use std::{ffi::CStr, os::raw::c_int, sync::OnceLock};
 
 use cef::{
   resources,
-  sys::{cef_id_for_command_id_name, cef_menu_item_type_t},
+  sys::{cef_id_for_command_id_name, cef_menu_id_t, cef_menu_item_type_t},
   *,
 };
 
@@ -90,11 +90,14 @@ const BROWSER_ONLY_COMMANDS: &[&CStr] = &[
 /// window. CEF's page menu (`CefMenuManager::CreateDefaultModel`) is these and a
 /// separator, so a right-click on the page then shows no menu at all; copy and
 /// the editing entries stay.
-const ALLOY_BROWSER_ONLY: &[MenuId] = &[
-  MenuId::BACK,
-  MenuId::FORWARD,
-  MenuId::PRINT,
-  MenuId::VIEW_SOURCE,
+///
+/// Kept as the raw enum: `MenuId::get_raw` is `i32` on Windows but `u32`
+/// elsewhere, while the enum casts to `c_int` alike everywhere.
+const ALLOY_BROWSER_ONLY: &[cef_menu_id_t] = &[
+  cef_menu_id_t::MENU_ID_BACK,
+  cef_menu_id_t::MENU_ID_FORWARD,
+  cef_menu_id_t::MENU_ID_PRINT,
+  cef_menu_id_t::MENU_ID_VIEW_SOURCE,
 ];
 
 /// Entries that open DevTools. Kept when the webview enables devtools, removed
@@ -208,7 +211,7 @@ wrap_context_menu_handler! {
         .is_some_and(|host| host.runtime_style() == RuntimeStyle::ALLOY)
       {
         for id in ALLOY_BROWSER_ONLY {
-          model.remove(id.get_raw());
+          model.remove(*id as c_int);
         }
       }
 
